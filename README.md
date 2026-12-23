@@ -1,98 +1,131 @@
-# Dispatch
+# Dispatch — distributed job scheduler
 
-Dispatch implements PostgreSQL-backed job submission, claim, completion and lease recovery.
-The approved prototype in `ui/dist/` remains a frozen simulation. The local live console at http://localhost:8080/ uses the same design and reads real PostgreSQL state via the API.
+Dispatch is a Java 21 / Spring Boot job scheduler backed by PostgreSQL, with
+independent worker processes, fenced leases, durable attempts and a five-page
+operator console. It is a learning project with inert demonstration handlers:
+the scheduler and database are real, and jobs may run more than once.
 
-## Setup
+[Approved simulated UI](https://dispatch-scheduler-console.frostyjade128.chatgpt.site)
+· [Verified CI](https://github.com/harshit27gupta/Dispatch/actions/runs/51288922912)
+· [Integration reports](https://github.com/harshit27gupta/Dispatch/actions/runs/51288922912/artifacts/17643397506)
+· [Compose/browser evidence](https://github.com/harshit27gupta/Dispatch/actions/runs/51288922912/artifacts/17642509490)
 
-Requirements: Java 21, Docker with Compose, and a network connection for Maven dependencies and images.
+![Live console showing a real completed demo job and persisted attempt/event history](docs/evidence/live-console.png)
 
-```sh
-docker compose up --build
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Live console (HTML / JS / CSS)"] --> API["Spring Boot API"]
+    API -->|submit / read / control| PG[("PostgreSQL 18.1")]
+    W1["Worker process A"] -->|claim / heartbeat / finish| PG
+    W2["Worker process B"] -->|claim / heartbeat / finish| PG
+    S["Maintenance in API and workers"] -->|expiry / due jobs / occurrences| PG
+    PG --- Data["jobs · attempts · events · schedules · workers"]
 ```
 
-This starts PostgreSQL, one API process and one worker process from the same Java code.
-For additional worker processes, use `docker compose up --scale worker=3`.
-Workers execute a demonstration handler (default 12 seconds, configurable via
-`payload.durationSeconds`, or `payload.manual: true` for operator-controlled
-completion). They perform no external side effects.
+- **Atomic dispatch:** plain JDBC and `FOR UPDATE SKIP LOCKED` select due
+  queued jobs by priority (3 highest), due time, then ID. The claim, incremented
+  lease, attempt and event commit together.
+- **Lease fencing:** only a running job with a matching unexpired lease can accept
+  a result. Stale results append `result_rejected` with numeric submitted and
+  current lease numbers; they cannot overwrite a newer attempt.
+- **Recovery:** eight-second leases, heartbeat renewals, independent failure
+  and crash budgets, three-second failure retry delay, and immediate crash
+  requeue when budget remains. Cancellation holds the active slot until the
+  worker acknowledges or its lease expires.
+- **Idempotency:** a unique optional submission key returns the existing job
+  for the same request; a different request with that key returns HTTP 409.
+- **Recurrence and replay:** row-locked schedule cursors and a unique planned
+  occurrence constraint prevent repeated occurrence creation. A partial unique
+  index permits only one active replay per original job lineage.
+- **Evidence:** all state changes, attempts and relevant rejection events are
+  persisted. The API and worker share the same Java codebase; Flyway migrations
+  evolve the database without rewriting V1.
 
-For local development with PostgreSQL in Docker:
+## Run it
+
+Requirements: Docker with Compose; Java 21 is required only for running the
+Maven tests or backend directly. The containers download dependencies/images on
+their first build.
 
 ```sh
-docker compose up -d postgres
-cd server
-./mvnw spring-boot:run -Dspring-boot.run.profiles=api
+docker compose up --build --scale worker=2
 ```
 
-In a second terminal, from `server/`:
-```sh
-./mvnw spring-boot:run -Dspring-boot.run.profiles=worker
-```
+Open **http://localhost:8080/**. Create a job, watch an assigned worker, then
+request success/failure, pause the worker, or request cancellation. To see
+recovery, pause a worker with a manual job and wait for expiry; a second worker
+claims the next lease. Send the recorded late result after reassignment to see
+the rejection event. The local console uses persisted server data, not the
+browser simulation in `ui/dist/`.
 
-Submit a job:
+The demo worker handler defaults to 12 seconds; set
+`payload.durationSeconds` or `payload.manual: true` to control it.
+The **Kill worker** console command cooperatively ends the logical incarnation;
+restart creates a different worker ID after its lease expires. The Compose
+smoke test separately kills a real Docker worker process and confirms recovery.
+A physically killed container must be restarted separately.
+
+### REST example
 
 ```sh
 curl -i http://localhost:8080/jobs \
   -H 'Content-Type: application/json' \
-  -d '{"name":"email","queue":"default","payload":{"recipient":"demo"},"priority":2,"idempotencyKey":"demo-1"}'
+  -d '{"name":"email","queue":"default","payload":{"task":"demo"},"priority":2,"idempotencyKey":"demo-1","maxFailures":3,"maxCrashes":2}'
 ```
 
-Read details with `GET /jobs/{id}` and list with
-`GET /jobs?state=queued&page=0&size=20` (page is zero-based, size 1–100).
-Priority 3 is highest. When dueAt is omitted, the job is due immediately by the
-database clock. Equal idempotent requests return the current existing job (200);
-a conflicting request returns 409; new submissions return 201. The created event
-keeps the original explicit due time (or null for immediate) for replay comparison.
-Database-generated timestamps are used throughout.
+| Endpoint | Purpose |
+| --- | --- |
+| POST /jobs | Submit; 201 new, 200 identical key, 409 conflicting key |
+| GET /jobs?state=queued&page=0&size=20 | State filter and pagination |
+| GET /jobs/{id} | Job details, attempts and events |
+| POST /jobs/{id}/cancel | Request cancellation |
+| POST /jobs/{id}/replay | Replay a dead job; 409 if lineage has an active replay |
+| GET /schedules / POST /schedules | Inspect or create finite recurring schedules |
+| GET /workers | Real worker inventory |
+| GET /console | Latest 200 jobs and dashboard data |
 
-## Run the tests
+The database supplies generated timestamps. An omitted due time is immediately
+eligible. The original requested due time is recorded for idempotency comparison.
+The registered worker commands and late-result endpoint are local demo controls.
 
-From the repository root:
+## Verification
 
 ```sh
 cd server && ./mvnw verify
 ```
 
-JUnit 5 and Testcontainers launch real PostgreSQL 18.1, the same image as Compose.
-No mock data sources or H2. The integration tests run during Maven Failsafe's
-integration-test and verify phases. No tests are disabled. CI runs the same command and then boots the Compose
-stack with two worker processes for real failure-recovery and browser smoke
-checks. The public prototype is not connected to the local API.
+JUnit 5, Failsafe and Testcontainers run against PostgreSQL 18.1. The
+[successful full run](https://github.com/harshit27gupta/Dispatch/actions/runs/51288922912)
+tested commit `01cd76c1ae67e68c83774d12e57a43d50579e4ce`:
 
-The 50-worker test is a correctness test; it is not a throughput benchmark.
+- **52 integration tests passed**, zero failures, zero errors, zero skipped.
+- Correctness test: 50 concurrent workers process 10,000 jobs; one successful
+  attempt per job in that controlled run. This is not a throughput benchmark.
+- 10 repetitions race 20 simultaneous completion results; only one is accepted
+  per job. Real PostgreSQL triggers test transaction rollback.
+- The Compose smoke starts two real workers, drops a worker's heartbeats, kills
+  a worker container, and verifies recovery, stale result rejection, replay
+  protection and unique recurring occurrences.
+- A headless browser creates and completes a persisted job from the live console
+  and renders all five pages. The screenshot above is the original CI artifact.
 
-## Implementation contract
+To reproduce the process-level smoke on a disposable local Compose database:
 
-The lease
-is a fencing number, not an execution guarantee. Accepted claim and completion
-events use types `claimed`, `succeeded` and `dead`. Rejected results for known
-jobs use `result_rejected` with numeric `submittedLease` and `currentLease` in
-the event details. Unknown job IDs return NOT_FOUND. The worker field
-is cleared on terminal jobs. Failed attempts retain the error.
+```sh
+docker compose up -d --build --scale worker=2
+python3 tests/compose_smoke.py
+docker compose down -v
+```
 
-## Lease recovery and retry budgets
+The final command deletes that disposable database volume. Do not run it on
+data you intend to preserve.
 
-Workers claim with an eight-second lease, renew it while running and reject
-expired or superseded results. The maintenance transaction reclaims expired
-leases and moves due scheduled/retrying jobs to queued. Failure and crash
-budgets (maxFailures and maxCrashes, default 1 each) are independent. Failures
-retry after three seconds while budget remains; crashes requeue immediately.
-Cancellation retains an active lease until acknowledgment or expiry.
-`POST /jobs/{id}/cancel` requests cancellation.
+## Limitations
 
-Jobs may run more than once. Lease fencing rejects stale results, but cannot
-undo external side effects. Stop existing worker processes before upgrading
-from V1 to V2.
-
-## Recurring schedules and dead-letter replay
-
-`POST /schedules` creates a finite interval schedule (1–100 planned runs);
-`GET /schedules` lists them. Unique schedule ID and planned timestamp constrain
-occurrence generation even when schedulers run concurrently. Missed runs are
-caught up in bounded batches. `POST /jobs/{id}/replay` creates a fresh job for
-a dead job while preserving original attempts. A partial unique index limits
-each original lineage to one active replay.
-
-## Not implemented yet
-- Connecting the UI to the API.
+Local learning project only. The API and PostgreSQL bind to loopback in Compose.
+No login, public backend hosting, arbitrary code execution, external production
+handlers, distributed side-effect deduplication or exactly-once guarantee.
+The demo payloads are inert; the original simulation remains available
+separately. Stop existing worker processes before upgrading from old schemas.
