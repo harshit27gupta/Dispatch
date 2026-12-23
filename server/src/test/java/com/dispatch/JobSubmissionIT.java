@@ -6,6 +6,8 @@ import com.dispatch.jobs.JobPage;
 import com.dispatch.jobs.SubmitJob;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
@@ -131,5 +133,44 @@ class JobSubmissionIT extends PostgresITSupport {
         assertThat(http.postForEntity("/jobs", bad, String.class).getStatusCode())
                 .isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(count("SELECT count(*) FROM jobs")).isZero();
+    }
+
+    @Test
+    void explicitNullPayloadReturnsBadRequest() {
+        var body = json.createObjectNode().put("name", "mail").put("queue", "default");
+        body.putNull("payload");
+        assertThat(http.postForEntity("/jobs", body, String.class).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(count("SELECT count(*) FROM jobs")).isZero();
+        assertThat(count("SELECT count(*) FROM events")).isZero();
+    }
+
+    @Test
+    void idempotencyKeyOverTwoHundredCharactersReturnsBadRequest() {
+        assertThat(http.postForEntity("/jobs", request("x".repeat(201)), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(count("SELECT count(*) FROM jobs")).isZero();
+        assertThat(count("SELECT count(*) FROM events")).isZero();
+        assertThat(http.postForEntity("/jobs", request("x".repeat(200)), Job.class).getStatusCode())
+                .isEqualTo(HttpStatus.CREATED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"name", "queue", "idempotencyKey", "payload-string", "payload-key", "payload-array"})
+    void nullCharacterAnywhereReturnsBadRequest(String location) {
+        String invalid = "bad" + (char) 0 + "value";
+        var body = json.createObjectNode().put("name", "mail").put("queue", "default");
+        var payload = body.putObject("payload");
+        switch (location) {
+            case "name", "queue", "idempotencyKey" -> body.put(location, invalid);
+            case "payload-string" -> body.put("payload", invalid);
+            case "payload-key" -> payload.putObject("nested").put(invalid, "value");
+            case "payload-array" -> payload.putArray("nested").addObject().put("text", invalid);
+            default -> throw new AssertionError(location);
+        }
+        assertThat(http.postForEntity("/jobs", body, String.class).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(count("SELECT count(*) FROM jobs")).isZero();
+        assertThat(count("SELECT count(*) FROM events")).isZero();
     }
 }

@@ -15,6 +15,9 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -87,5 +90,17 @@ abstract class PostgresITSupport {
                 VALUES (?, 5, 'fixture-worker', 'running')
                 """, job.id());
         return store.find(job.id()).orElseThrow().job();
+    }
+
+    // Cleanup never replaces an exception raised by a worker or assertion.
+    // Callers assert termination after the try/finally on the success path.
+    boolean stopWorkers(ExecutorService workers) {
+        workers.shutdownNow();
+        try {
+            return workers.awaitTermination(15, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 }

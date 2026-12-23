@@ -64,7 +64,8 @@ The 50-worker test is a correctness test; it is not a throughput benchmark.
 Only `JobStore.claim` and `JobStore.finish` are left to the developer. The lease
 is a fencing number, not an execution guarantee. Accepted claim and completion
 events use types `claimed`, `succeeded` and `dead`. Rejected results for known
-jobs use `result_rejected`. Unknown job IDs return NOT_FOUND. The worker field
+jobs use `result_rejected` with numeric `submittedLease` and `currentLease` in
+the event details. Unknown job IDs return NOT_FOUND. The worker field
 is cleared on terminal jobs. Failed attempts retain the error.
 
 ## Not implemented yet

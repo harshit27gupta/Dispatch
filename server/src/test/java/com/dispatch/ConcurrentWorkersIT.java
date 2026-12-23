@@ -23,13 +23,14 @@ class ConcurrentWorkersIT extends PostgresITSupport {
         ExecutorService workers = Executors.newFixedThreadPool(50);
         CompletionService<Integer> results = new ExecutorCompletionService<>(workers);
         CyclicBarrier start = new CyclicBarrier(50);
+        boolean terminated;
         try {
             for (int i = 0; i < 50; i++) {
                 String workerId = "worker-" + i;
                 results.submit(() -> {
                     start.await(20, TimeUnit.SECONDS);
                     int completed = 0;
-                    while (true) {
+                    while (!Thread.currentThread().isInterrupted()) {
                         var claimed = store.claim(workerId);
                         if (claimed.isEmpty()) {
                             return completed;
@@ -41,12 +42,15 @@ class ConcurrentWorkersIT extends PostgresITSupport {
                                 .isEqualTo(FinishOutcome.ACCEPTED);
                         completed++;
                     }
+                    return completed;
                 });
             }
             int finished = 0;
             for (int i = 0; i < 50; i++) {
                 // A worker failure propagates from Future.get; never retry or suppress it.
-                finished += results.take().get();
+                int workerCompleted = results.take().get();
+                assertThat(workerCompleted).as("every worker completes at least one job").isPositive();
+                finished += workerCompleted;
             }
 
             assertThat(finished).isEqualTo(10000);
@@ -61,8 +65,8 @@ class ConcurrentWorkersIT extends PostgresITSupport {
                     """)).isZero();
             assertThat(count("SELECT count(*) FROM attempts WHERE state='running'")).isZero();
         } finally {
-            workers.shutdownNow();
-            assertThat(workers.awaitTermination(15, TimeUnit.SECONDS)).isTrue();
+            terminated = stopWorkers(workers);
         }
+        assertThat(terminated).as("worker threads terminated").isTrue();
     }
 }
