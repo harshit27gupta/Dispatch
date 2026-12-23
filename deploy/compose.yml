@@ -1,0 +1,72 @@
+# Single-VM deployment: public gateway, private operator API, two or more workers.
+name: dispatch-demo
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-db: &db
+  DISPATCH_DB_URL: jdbc:postgresql://postgres:5432/dispatch
+  DISPATCH_DB_USER: dispatch
+  DISPATCH_DB_PASSWORD: ${DISPATCH_DB_PASSWORD:?Set a unique database password}
+  JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m -XX:ActiveProcessorCount=2"
+
+services:
+  postgres:
+    image: postgres:18.1
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dispatch
+      POSTGRES_USER: dispatch
+      POSTGRES_PASSWORD: ${DISPATCH_DB_PASSWORD:?Set a unique database password}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dispatch -d dispatch"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 768m
+
+  api:
+    <<: *app
+    environment:
+      <<: *db
+      SPRING_PROFILES_ACTIVE: api
+    # For SSH forwarding and the machine operator only; never expose this port.
+    ports:
+      - "127.0.0.1:${DISPATCH_OPERATOR_PORT:-8080}:8080"
+    mem_limit: 768m
+
+  worker:
+    <<: *app
+    environment:
+      <<: *db
+      SPRING_PROFILES_ACTIVE: worker
+    mem_limit: 768m
+
+  gateway:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    environment:
+      DISPATCH_SITE_ADDRESS: ${DISPATCH_SITE_ADDRESS:?Set a public HTTPS hostname}
+    ports:
+      - "${DISPATCH_HTTP_PORT:-80}:80"
+      - "${DISPATCH_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    mem_limit: 128m
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

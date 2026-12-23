@@ -8,7 +8,7 @@ const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 const time=t=>t==null?'—':new Date(t).toLocaleTimeString('en-GB',{hour12:false});
 const date=t=>t==null?'—':new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short'})+' · '+time(t);
 const badge=s=>'<span class="badge '+esc(s)+'">'+esc(s)+'</span>';
-const btn=(text,action,id='',style='',disabled=false)=>'<button class="'+style+'" data-action="'+action+'" data-id="'+esc(id)+'" '+(disabled?'disabled':'')+'>'+text+'</button>';
+const btn=(text,action,id='',style='',disabled=false)=>'<button class="'+style+'" data-action="'+action+'" data-id="'+esc(id)+'" '+((disabled||hostedReadOnly)?'disabled':'')+'>'+text+'</button>';
 const link=j=>'<a class="link" href="#job/'+esc(j.id)+'">'+esc(j.name)+'</a><div class="secondary mono">'+esc(j.id)+'</div>';
 const count=s=>data.jobs.filter(j=>j.state===s).length;
 const getJob=id=>data.jobs.find(j=>j.id===id);
@@ -19,6 +19,7 @@ const priority=j=>'<span class="priority p'+j.priority+'">P'+j.priority+'</span>
 let data = { jobs: [], workers: [], schedules: [], total: 0, now: null };
 let filter = 'all', search = '', queueFilter = 'all', toastTimer;
 let refreshing = false, offline = true, refreshPending = false;
+let hostedReadOnly = true;
 function notify(text){el('toast').textContent=text;el('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>el('toast').style.display='none',3500);}
 const head=(title,subtitle,actions='')=>'<div class="page-head"><div><h1>'+title+'</h1><p class="sub">'+subtitle+'</p></div><div class="actions">'+actions+'</div></div>';
 const panel=(title,body,right='')=>'<section class="panel"><div class="panel-head"><h2>'+title+'</h2>'+right+'</div>'+body+'</section>';
@@ -38,8 +39,8 @@ function schedulePanel(){
 }
 function overview(){
   const j=data.jobs.find(job=>job.state==='running'),w=j?workerFor(j):null;
-  return head('Overview','Inspect automatic dispatch, worker leases and recovery on your local database.',btn('New job','new','','primary'))+
-  '<section class="callout"><div><div class="eyebrow">INTERACTIVE FAILURE DEMO</div><h2>Lease fencing under worker failure</h2><p><strong>Pause</strong> lets a worker report an old result; <strong>kill</strong> means that incarnation never reports. The scheduler waits 8 seconds before reclaiming its lease. Try the late-result button on a paused attempt at any stage.</p></div><div class="actions"><a class="button-link" href="#jobs">Open jobs</a>'+(w?.status==='online'?btn('Pause worker','pause',w.id)+btn('Kill worker','kill',w.id,'danger'):'')+'</div></section>'+
+  return head('Overview','Inspect automatic dispatch, worker leases and recovery on the real database.',btn('New job','new','','primary'))+
+  '<section class="callout"><div><div class="eyebrow">FAILURE RECOVERY DEMO</div><h2>Lease fencing under worker failure</h2><p><strong>Pause</strong> lets a worker report an old result; <strong>kill</strong> means that incarnation never reports. The scheduler waits 8 seconds before reclaiming its lease. Try the late-result button on a paused attempt at any stage.</p></div><div class="actions"><a class="button-link" href="#jobs">Open jobs</a>'+(w?.status==='online'?btn('Pause worker','pause',w.id)+btn('Kill worker','kill',w.id,'danger'):'')+'</div></section>'+
   '<div class="stats">'+[['Total jobs',data.total,'Persisted jobs; most recent 200 shown','all'],['Running',count('running'),'Recent jobs; excluding cancelling','running'],['Waiting',count('scheduled')+count('queued')+count('retrying'),'Recent scheduled, queued or retrying','waiting'],['Dead-lettered',count('dead'),'Recent exhausted jobs','dead']].map(([name,n,desc,f])=>'<a class="stat" href="#'+(f==='dead'?'dead':'jobs')+'" data-filter="'+f+'"><label>'+name+'</label><strong>'+n+'</strong><small>'+desc+'</small></a>').join('')+'</div>'+
   '<div class="grid">'+panel('Recent jobs',table(['Job','State','Priority','Queue','Budgets'],jobRows([...data.jobs].sort((a,b)=>b.created-a.created).slice(0,6),true)),'<a href="#jobs" class="link">View all jobs</a>')+
   panel('State distribution','<div class="panel-body">'+STATES.map(s=>'<div class="bar-row"><span class="muted">'+s+'</span><div class="track"><div class="fill" style="width:'+100*count(s)/Math.max(1,data.jobs.length)+'%"></div></div><strong>'+count(s)+'</strong></div>').join('')+'</div>')+'</div>'+
@@ -101,7 +102,7 @@ function render({preserveFocus=false}={}){
   el('crumb').textContent=page==='job'?'Job detail':({overview:'Overview',jobs:'Jobs',workers:'Workers',dead:'Dead-letter queue'}[page]||'Overview');
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===(page==='job'?'jobs':page)));
   el('dead-count').textContent=count('dead');el('clock').textContent=offline?'OFFLINE':'DB '+time(data.now);
-  el('app').innerHTML=(offline?'<div class="notice">Backend offline. Displaying the last fetched data; no simulated execution.</div>':'')+(page==='jobs'?jobsView():page==='workers'?workersView():page==='dead'?deadView():page==='job'?detail(id):overview());
+  el('app').innerHTML=(hostedReadOnly?'<div class="notice"><strong>Hosted read-only demo:</strong> real persisted jobs and workers. State-changing controls are available through the private operator console.</div>':'')+(offline?'<div class="notice">Backend offline. Displaying the last fetched data; no simulated execution.</div>':'')+(page==='jobs'?jobsView():page==='workers'?workersView():page==='dead'?deadView():page==='job'?detail(id):overview());
   if(preserveFocus&&selection!==null&&el('search')){el('search').focus();el('search').setSelectionRange(selection,selection);}
 }
 function newDialog(recurring=false){
@@ -156,6 +157,7 @@ document.addEventListener('click', async e => {
   const button = e.target.closest('[data-action]');
   if (!button) return;
   const { action, id } = button.dataset;
+  if (hostedReadOnly) return notify('Public demo is read-only');
   if (offline) return notify('Backend offline');
   if (action === 'new' || action === 'schedule') {
     newDialog(action === 'schedule');
@@ -242,6 +244,22 @@ async function refresh() {
 }
 el('reset').onclick = () => void refresh();
 window.addEventListener('hashchange', () => { window.scrollTo(0,0); void refresh(); });
-render();
-void refresh();
-setInterval(refresh, 1000);
+async function initialize() {
+  // Fail closed if the gateway's mode cannot be established.
+  try {
+    const mode = await request('/hosting-mode');
+    hostedReadOnly = mode?.readOnly !== false;
+  } catch (error) {
+    // The unproxied local operator API intentionally has no hosting-mode route.
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    hostedReadOnly = !(error.status === 404 && loopback);
+  }
+  if (hostedReadOnly) {
+    document.querySelector('.sandbox').textContent = 'Hosted database · read-only';
+    document.querySelector('.sim-label').textContent = 'LIVE DATABASE · PUBLIC VIEW';
+  }
+  render();
+  await refresh();
+  setInterval(refresh, hostedReadOnly ? 5000 : 1000);
+}
+void initialize();

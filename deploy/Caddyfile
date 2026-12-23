@@ -1,0 +1,40 @@
+{
+	servers {
+		timeouts {
+			read_header 5s
+			read_body 10s
+			write 20s
+			idle 30s
+		}
+		max_header_size 16KB
+	}
+}
+
+{$DISPATCH_SITE_ADDRESS} {
+	encode gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	route {
+		@writes not method GET HEAD
+		respond @writes `{"error":"Public demo is read-only. Use the private operator console to change state."}` 403
+
+		@mode path /hosting-mode
+		header @mode Content-Type application/json
+		respond @mode `{"readOnly":true}` 200
+
+		@inspection path / /index.html /app.js /api.mjs /style.css /console /jobs /jobs/* /workers /schedules
+		reverse_proxy @inspection api:8080 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 10s
+				max_conns_per_host 16
+			}
+		}
+		respond 404
+	}
+}

@@ -122,10 +122,16 @@ docker compose down -v
 The final command deletes that disposable database volume. Do not run it on
 data you intend to preserve.
 
+## Hosted demo deployment
+
+[Single-VM deployment guide](deploy/README.md) provides a public read-only
+console and private operator controls. The live deployment requires a VM and
+HTTPS hostname; no public backend URL is currently claimed.
+
 ## Limitations
 
-Local learning project only. The API and PostgreSQL bind to loopback in Compose.
-No login, public backend hosting, arbitrary code execution, external production
+Learning project only. The operator API binds to loopback and PostgreSQL is
+private in the hosted deployment. No login, arbitrary code execution, external production
 handlers, distributed side-effect deduplication or exactly-once guarantee.
 The demo payloads are inert; the original simulation remains available
 separately. Stop existing worker processes before upgrading from old schemas.
