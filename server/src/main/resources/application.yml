@@ -1,0 +1,11 @@
+spring:
+  profiles:
+    default: api
+  datasource:
+    url: ${DISPATCH_DB_URL:jdbc:postgresql://localhost:5432/dispatch}
+    username: ${DISPATCH_DB_USER:dispatch}
+    password: ${DISPATCH_DB_PASSWORD:dispatch}
+    hikari:
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  flyway:
+    enabled: true

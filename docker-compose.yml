@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:18.1
+    environment:
+      POSTGRES_DB: dispatch
+      POSTGRES_USER: dispatch
+      POSTGRES_PASSWORD: dispatch
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - dispatch_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dispatch -d dispatch"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  api:
+    build: ./server
+    environment:
+      SPRING_PROFILES_ACTIVE: api
+      DISPATCH_DB_URL: jdbc:postgresql://postgres:5432/dispatch
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  worker:
+    build: ./server
+    environment:
+      SPRING_PROFILES_ACTIVE: worker
+      DISPATCH_DB_URL: jdbc:postgresql://postgres:5432/dispatch
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  dispatch_data:
