@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dispatch | Scheduler Console</title>
+  <meta name="description" content="Local PostgreSQL-backed scheduler console">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <a class="brand" href="#overview"><span class="mark">D</span><span>dispatch<small>SCHEDULER CONSOLE</small></span></a>
+    <div class="nav-label">WORKSPACE</div>
+    <nav>
+      <a href="#overview" data-page="overview"><span>▦</span> Overview</a>
+      <a href="#jobs" data-page="jobs"><span>▤</span> Jobs</a>
+      <a href="#workers" data-page="workers"><span>◫</span> Workers</a>
+      <a href="#dead" data-page="dead"><span>◇</span> Dead-letter queue <i id="dead-count"></i></a>
+    </nav>
+    <div class="sidebar-footer"><div class="sandbox"><span class="lamp"></span> Local database workspace</div><p>Real PostgreSQL and worker processes.<br>Demo workload only.</p><button id="reset" class="ghost">Refresh data</button></div>
+  </aside>
+  <div class="shell">
+    <header><div><span class="muted">Workspace</span><span class="slash">/</span><span id="crumb">Overview</span></div><div class="header-right"><span class="sim-label">LIVE DATABASE · DEMO PAYLOADS</span><span id="clock" class="mono"></span></div></header>
+    <main id="app"></main>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

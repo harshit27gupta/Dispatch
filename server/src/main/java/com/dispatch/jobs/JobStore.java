@@ -408,6 +408,13 @@ public class JobStore {
                 count.query(Long.class).single());
     }
 
+    @Transactional(readOnly = true)
+    public JobPage recentJobs() {
+        List<Job> rows = jdbc.sql("SELECT * FROM jobs ORDER BY id DESC LIMIT 200").query(jobMapper()).list();
+        long total = jdbc.sql("SELECT count(*) FROM jobs").query(Long.class).single();
+        return new JobPage(rows, 0, 200, total);
+    }
+
     private void recordEvent(long jobId, String type, JsonNode details) {
         jdbc.sql("""
                 INSERT INTO events (job_id, type, details)

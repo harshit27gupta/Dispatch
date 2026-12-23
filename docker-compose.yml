@@ -15,7 +15,9 @@ services:
       timeout: 3s
       retries: 30
   api:
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     environment:
       SPRING_PROFILES_ACTIVE: api
       DISPATCH_DB_URL: jdbc:postgresql://postgres:5432/dispatch
@@ -25,7 +27,9 @@ services:
       postgres:
         condition: service_healthy
   worker:
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     environment:
       SPRING_PROFILES_ACTIVE: worker
       DISPATCH_DB_URL: jdbc:postgresql://postgres:5432/dispatch

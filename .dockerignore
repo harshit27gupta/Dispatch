@@ -1,0 +1,4 @@
+.git/
+server/target/
+ui/dist/
+ui/model.test.mjs

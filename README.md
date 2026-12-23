@@ -1,7 +1,7 @@
 # Dispatch
 
 Dispatch implements PostgreSQL-backed job submission, claim, completion and lease recovery.
-The existing UI in `ui/` remains an independent, frozen simulation.
+The approved prototype in `ui/dist/` remains a frozen simulation. The local live console at http://localhost:8080/ uses the same design and reads real PostgreSQL state via the API.
 
 ## Setup
 
@@ -13,7 +13,9 @@ docker compose up --build
 
 This starts PostgreSQL, one API process and one worker process from the same Java code.
 For additional worker processes, use `docker compose up --scale worker=3`.
-The worker uses a demonstration success handler and performs no external side effects.
+Workers execute a demonstration handler (default 12 seconds, configurable via
+`payload.durationSeconds`, or `payload.manual: true` for operator-controlled
+completion). They perform no external side effects.
 
 For local development with PostgreSQL in Docker:
 
@@ -54,7 +56,9 @@ cd server && ./mvnw verify
 
 JUnit 5 and Testcontainers launch real PostgreSQL 18.1, the same image as Compose.
 No mock data sources or H2. The integration tests run during Maven Failsafe's
-integration-test and verify phases. No tests are disabled. CI runs the same command.
+integration-test and verify phases. No tests are disabled. CI runs the same command and then boots the Compose
+stack with two worker processes for real failure-recovery and browser smoke
+checks. The public prototype is not connected to the local API.
 
 The 50-worker test is a correctness test; it is not a throughput benchmark.
 
