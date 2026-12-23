@@ -1,6 +1,6 @@
 # Dispatch
 
-Milestone 1 implements PostgreSQL-backed job submission, claim and completion.
+Dispatch implements PostgreSQL-backed job submission, claim, completion and lease recovery.
 The existing UI in `ui/` remains an independent, frozen simulation.
 
 ## Setup
@@ -67,9 +67,21 @@ jobs use `result_rejected` with numeric `submittedLease` and `currentLease` in
 the event details. Unknown job IDs return NOT_FOUND. The worker field
 is cleared on terminal jobs. Failed attempts retain the error.
 
+## Lease recovery and retry budgets
+
+Workers claim with an eight-second lease, renew it while running and reject
+expired or superseded results. The maintenance transaction reclaims expired
+leases and moves due scheduled/retrying jobs to queued. Failure and crash
+budgets (maxFailures and maxCrashes, default 1 each) are independent. Failures
+retry after three seconds while budget remains; crashes requeue immediately.
+Cancellation retains an active lease until acknowledgment or expiry.
+`POST /jobs/{id}/cancel` requests cancellation.
+
+Jobs may run more than once. Lease fencing rejects stale results, but cannot
+undo external side effects. Stop existing worker processes before upgrading
+from V1 to V2.
+
 ## Not implemented yet
 
-- Heartbeats and lease expiry/recovery: if a worker dies after claiming a job,
-  that job stays running until Milestone 2.
-- Retries, cancellation, recurring schedules and replay.
+- Recurring schedules and replay.
 - Connecting the UI to the API.

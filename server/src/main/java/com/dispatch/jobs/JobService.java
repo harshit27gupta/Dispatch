@@ -19,6 +19,10 @@ public class JobService {
         return store.find(id);
     }
 
+    public Optional<Job> cancel(long id) {
+        return store.cancel(id);
+    }
+
     public JobPage list(JobState state, int page, int size) {
         return store.list(state, page, size);
     }

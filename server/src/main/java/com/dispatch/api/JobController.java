@@ -36,6 +36,11 @@ public class JobController {
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<Job> cancel(@PathVariable long id) {
+        return service.cancel(id).map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
     @GetMapping
     public JobPage list(@RequestParam(required = false) JobState state,
                         @RequestParam(defaultValue = "0") @Min(0) int page,

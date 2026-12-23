@@ -1,5 +1,5 @@
 package com.dispatch.jobs;
 
 public enum JobState {
-    queued, running, succeeded, dead
+    scheduled, queued, running, retrying, cancelling, succeeded, dead, cancelled
 }

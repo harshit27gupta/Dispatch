@@ -29,6 +29,7 @@ public class WorkerRunner implements ApplicationRunner {
         log.info("Worker {} started", workerId);
         while (!Thread.currentThread().isInterrupted()) {
             try {
+                store.maintain();
                 Optional<Job> claimed = store.claim(workerId);
                 if (claimed.isEmpty()) {
                     pause();

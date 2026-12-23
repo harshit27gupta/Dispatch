@@ -17,8 +17,23 @@ public record SubmitJob(
         @NotNull JsonNode payload,
         @Min(1) @Max(3) Integer priority,
         Instant dueAt,
-        @Pattern(regexp = "(?s).*\\S.*") @Size(max = 200) String idempotencyKey
+        @Pattern(regexp = "(?s).*\\S.*") @Size(max = 200) String idempotencyKey,
+        @Min(1) @Max(100) Integer maxFailures,
+        @Min(1) @Max(100) Integer maxCrashes
 ) {
+    public SubmitJob(String name, String queue, JsonNode payload, Integer priority,
+                     Instant dueAt, String idempotencyKey) {
+        this(name, queue, payload, priority, dueAt, idempotencyKey, null, null);
+    }
+
+    public int effectiveMaxFailures() {
+        return maxFailures == null ? 1 : maxFailures;
+    }
+
+    public int effectiveMaxCrashes() {
+        return maxCrashes == null ? 1 : maxCrashes;
+    }
+
     @AssertTrue(message = "payload must not be null")
     @JsonIgnore
     public boolean isPayloadPresent() {

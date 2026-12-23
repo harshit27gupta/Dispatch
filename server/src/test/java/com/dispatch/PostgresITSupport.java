@@ -53,7 +53,7 @@ abstract class PostgresITSupport {
     void assertActiveLeaseInvariant() {
         assertThat(count("""
                 SELECT count(*) FROM jobs j
-                WHERE j.state = 'running'
+                WHERE j.state IN ('running','cancelling')
                   AND (SELECT count(*) FROM attempts a
                        WHERE a.job_id = j.id AND a.state = 'running'
                          AND a.lease_number = j.lease_number
@@ -62,7 +62,7 @@ abstract class PostgresITSupport {
         assertThat(count("""
                 SELECT count(*) FROM attempts a JOIN jobs j ON j.id = a.job_id
                 WHERE a.state = 'running'
-                  AND (j.state <> 'running'
+                  AND (j.state NOT IN ('running','cancelling')
                        OR a.lease_number <> j.lease_number
                        OR a.worker_id IS DISTINCT FROM j.worker_id)
                 """)).as("no other running attempt exists").isZero();
@@ -82,7 +82,7 @@ abstract class PostgresITSupport {
     Job runningFixture() {
         Job job = submit("finish-fixture", 2);
         sql.update("""
-                UPDATE jobs SET state = 'running', lease_number = 5, worker_id = 'fixture-worker'
+                UPDATE jobs SET state = 'running', lease_number = 5, worker_id = 'fixture-worker', lease_expires_at = clock_timestamp() + interval '1 minute'
                 WHERE id = ?
                 """, job.id());
         sql.update("""
