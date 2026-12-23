@@ -1,6 +1,6 @@
 # Dispatch
 
-Milestone 1 is a PostgreSQL-backed job submission, claim and completion scaffold.
+Milestone 1 implements PostgreSQL-backed job submission, claim and completion.
 The existing UI in `ui/` remains an independent, frozen simulation.
 
 ## Setup
@@ -54,14 +54,13 @@ cd server && ./mvnw verify
 
 JUnit 5 and Testcontainers launch real PostgreSQL 18.1, the same image as Compose.
 No mock data sources or H2. The integration tests run during Maven Failsafe's
-integration-test and verify phases. The suite is deliberately red until you write
-the two JobStore methods. No tests are disabled. CI runs the same command.
+integration-test and verify phases. No tests are disabled. CI runs the same command.
 
 The 50-worker test is a correctness test; it is not a throughput benchmark.
 
 ## Implementation contract
 
-Only `JobStore.claim` and `JobStore.finish` are left to the developer. The lease
+The lease
 is a fencing number, not an execution guarantee. Accepted claim and completion
 events use types `claimed`, `succeeded` and `dead`. Rejected results for known
 jobs use `result_rejected` with numeric `submittedLease` and `currentLease` in
@@ -70,7 +69,6 @@ is cleared on terminal jobs. Failed attempts retain the error.
 
 ## Not implemented yet
 
-- Claim and finish method bodies (intentionally left for Harshit).
 - Heartbeats and lease expiry/recovery: if a worker dies after claiming a job,
   that job stays running until Milestone 2.
 - Retries, cancellation, recurring schedules and replay.

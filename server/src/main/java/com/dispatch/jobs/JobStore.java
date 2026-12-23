@@ -97,7 +97,36 @@ public class JobStore {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Optional<Job> claim(String workerId) {
-        throw new UnsupportedOperationException("claim: implement yourself");
+        Optional<Job> claimed = jdbc.sql("""
+                WITH next_job AS (
+                    SELECT id FROM jobs
+                    WHERE state = 'queued' AND due_at <= CURRENT_TIMESTAMP
+                    ORDER BY priority DESC, due_at ASC, id ASC
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE jobs j
+                SET state = 'running', worker_id = :workerId,
+                    lease_number = j.lease_number + 1
+                FROM next_job
+                WHERE j.id = next_job.id
+                RETURNING j.*
+                """)
+                .param("workerId", workerId)
+                .query(jobMapper()).optional();
+
+        if (claimed.isPresent()) {
+            Job job = claimed.get();
+            jdbc.sql("""
+                    INSERT INTO attempts (job_id, lease_number, worker_id, state)
+                    VALUES (:jobId, :leaseNumber, :workerId, 'running')
+                    """)
+                    .param("jobId", job.id()).param("leaseNumber", job.leaseNumber())
+                    .param("workerId", workerId).update();
+            recordEvent(job.id(), "claimed", json.createObjectNode()
+                    .put("leaseNumber", job.leaseNumber()).put("workerId", workerId));
+        }
+        return claimed;
     }
 
     /**
@@ -118,7 +147,44 @@ public class JobStore {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public FinishOutcome finish(long jobId, long leaseNumber, JobResult result) {
-        throw new UnsupportedOperationException("finish: implement yourself");
+        String state = result.succeeded() ? "succeeded" : "dead";
+        Optional<Job> updated = jdbc.sql("""
+                UPDATE jobs
+                SET state = :state, worker_id = NULL, lease_expires_at = NULL,
+                    finished_at = CURRENT_TIMESTAMP
+                WHERE id = :jobId AND state = 'running' AND lease_number = :leaseNumber
+                RETURNING *
+                """)
+                .param("state", state).param("jobId", jobId).param("leaseNumber", leaseNumber)
+                .query(jobMapper()).optional();
+
+        if (updated.isEmpty()) {
+            Optional<Job> current = jdbc.sql("SELECT * FROM jobs WHERE id = :id FOR UPDATE")
+                    .param("id", jobId).query(jobMapper()).optional();
+            if (current.isEmpty()) {
+                return FinishOutcome.NOT_FOUND;
+            }
+            recordEvent(jobId, "result_rejected", json.createObjectNode()
+                    .put("submittedLease", leaseNumber)
+                    .put("currentLease", current.get().leaseNumber()));
+            return FinishOutcome.REJECTED;
+        }
+
+        int attemptsUpdated = jdbc.sql("""
+                UPDATE attempts
+                SET state = :state, error = :error, finished_at = CURRENT_TIMESTAMP
+                WHERE job_id = :jobId AND lease_number = :leaseNumber AND state = 'running'
+                """)
+                .param("state", result.succeeded() ? "succeeded" : "failed")
+                .param("error", result.error(), Types.VARCHAR)
+                .param("jobId", jobId).param("leaseNumber", leaseNumber)
+                .update();
+        if (attemptsUpdated != 1) {
+            throw new IllegalStateException("Expected exactly one running attempt");
+        }
+        recordEvent(jobId, state, json.createObjectNode()
+                .put("leaseNumber", leaseNumber).put("error", result.error()));
+        return FinishOutcome.ACCEPTED;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
@@ -141,6 +207,15 @@ public class JobStore {
         }
         return new JobPage(rows.query(jobMapper()).list(), page, size,
                 count.query(Long.class).single());
+    }
+
+    private void recordEvent(long jobId, String type, JsonNode details) {
+        jdbc.sql("""
+                INSERT INTO events (job_id, type, details)
+                VALUES (:jobId, :type, CAST(:details AS jsonb))
+                """)
+                .param("jobId", jobId).param("type", type)
+                .param("details", details.toString()).update();
     }
 
     private List<Attempt> findAttempts(long id) {
