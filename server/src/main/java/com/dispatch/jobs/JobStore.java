@@ -267,7 +267,107 @@ public class JobStore {
                 WHERE j.id = due_jobs.id RETURNING j.id
                 """).query(Long.class).list();
         due.forEach(id -> recordEvent(id, "queued", json.createObjectNode().put("reason", "due")));
-        return expired.size() + due.size();
+        return expired.size() + due.size() + generateOccurrences();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public RecurringSchedule createSchedule(CreateSchedule request) {
+        return jdbc.sql("""
+                INSERT INTO schedules (name, queue, payload, priority, interval_seconds, runs,
+                                       max_failures, max_crashes, next_planned_at)
+                VALUES (:name, :queue, CAST(:payload AS jsonb), :priority, :interval, :runs,
+                        :maxFailures, :maxCrashes, clock_timestamp() + :interval * interval '1 second')
+                RETURNING *
+                """).param("name", request.name()).param("queue", request.queue())
+                .param("payload", request.payload().toString()).param("priority", request.priority())
+                .param("interval", request.intervalSeconds()).param("runs", request.runs())
+                .param("maxFailures", request.maxFailures()).param("maxCrashes", request.maxCrashes())
+                .query(scheduleMapper()).single();
+    }
+
+    public List<RecurringSchedule> listSchedules() {
+        return jdbc.sql("SELECT * FROM schedules ORDER BY id").query(scheduleMapper()).list();
+    }
+
+    /** Schedules are locked across both occurrence insertion and cursor advancement. */
+    private int generateOccurrences() {
+        List<RecurringSchedule> dueSchedules = jdbc.sql("""
+                SELECT * FROM schedules
+                WHERE generated < runs AND next_planned_at <= clock_timestamp()
+                ORDER BY next_planned_at, id LIMIT 20 FOR UPDATE SKIP LOCKED
+                """).query(scheduleMapper()).list();
+        int generated = 0;
+        for (RecurringSchedule schedule : dueSchedules) {
+            // Bound each maintenance transaction; the next tick catches up the remainder.
+            for (int i = 0; i < 20; i++) {
+                Optional<RecurringSchedule> next = jdbc.sql("""
+                        UPDATE schedules SET generated = generated + 1,
+                            next_planned_at = next_planned_at + interval_seconds * interval '1 second'
+                        WHERE id = :id AND generated < runs AND next_planned_at <= clock_timestamp()
+                        RETURNING *
+                        """).param("id", schedule.id()).query(scheduleMapper()).optional();
+                if (next.isEmpty()) {
+                    break;
+                }
+                var planned = next.get().nextPlannedAt().minusSeconds(schedule.intervalSeconds());
+                Optional<Job> inserted = jdbc.sql("""
+                        INSERT INTO jobs (name, queue, payload, priority, state, due_at, planned_at,
+                                          max_failures, max_crashes, schedule_id)
+                        VALUES (:name, :queue, CAST(:payload AS jsonb), :priority, 'queued',
+                                :planned, :planned, :maxFailures, :maxCrashes, :scheduleId)
+                        ON CONFLICT (schedule_id, planned_at) DO NOTHING
+                        RETURNING *
+                        """).param("name", schedule.name()).param("queue", schedule.queue())
+                        .param("payload", schedule.payload().toString()).param("priority", schedule.priority())
+                        .param("planned", offset(planned)).param("maxFailures", schedule.maxFailures())
+                        .param("maxCrashes", schedule.maxCrashes()).param("scheduleId", schedule.id())
+                        .query(jobMapper()).optional();
+                inserted.ifPresent(job -> recordEvent(job.id(), "created", json.createObjectNode()
+                        .put("scheduleId", schedule.id()).put("plannedAt", planned.toString())));
+                generated++;
+            }
+        }
+        return generated;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Optional<Job> replay(long id) {
+        Optional<Job> source = jdbc.sql("SELECT * FROM jobs WHERE id = :id")
+                .param("id", id).query(jobMapper()).optional();
+        if (source.isEmpty()) {
+            return Optional.empty();
+        }
+        Job original = source.get();
+        if (original.state() != JobState.dead) {
+            throw new ReplayConflictException("Only dead jobs can be replayed", null);
+        }
+        long root = original.replayRoot() == null ? original.id() : original.replayRoot();
+        lockJob(root);
+        Optional<Long> active = jdbc.sql("""
+                SELECT id FROM jobs WHERE replay_root = :root
+                AND state IN ('scheduled','queued','running','retrying','cancelling')
+                """).param("root", root).query(Long.class).optional();
+        if (active.isPresent()) {
+            throw new ReplayConflictException("An active replay already exists", active.get());
+        }
+        Job replay = jdbc.sql("""
+                INSERT INTO jobs (name, queue, payload, priority, max_failures, max_crashes, replay_of, replay_root)
+                VALUES (:name, :queue, CAST(:payload AS jsonb), :priority, :maxFailures, :maxCrashes, :id, :root)
+                RETURNING *
+                """).param("name", original.name()).param("queue", original.queue())
+                .param("payload", original.payload().toString()).param("priority", original.priority())
+                .param("maxFailures", original.maxFailures()).param("maxCrashes", original.maxCrashes())
+                .param("id", original.id()).param("root", root).query(jobMapper()).single();
+        recordEvent(replay.id(), "created", json.createObjectNode().put("replayOf", id));
+        recordEvent(id, "replayed", json.createObjectNode().put("replayJobId", replay.id()));
+        return Optional.of(replay);
+    }
+
+    private RowMapper<RecurringSchedule> scheduleMapper() {
+        return (rs, row) -> new RecurringSchedule(rs.getLong("id"), rs.getString("name"), rs.getString("queue"),
+                parse(rs.getString("payload")), rs.getInt("priority"), rs.getInt("interval_seconds"),
+                rs.getInt("runs"), rs.getInt("generated"), instant(rs, "next_planned_at"),
+                rs.getInt("max_failures"), rs.getInt("max_crashes"), instant(rs, "created_at"));
     }
 
     private Optional<Job> lockJob(long jobId) {
@@ -342,7 +442,9 @@ public class JobStore {
                 rs.getString("worker_id"), rs.getString("idempotency_key"),
                 instant(rs, "created_at"), instant(rs, "finished_at"),
                 instant(rs, "planned_at"), rs.getInt("failure_count"), rs.getInt("crash_count"),
-                rs.getInt("max_failures"), rs.getInt("max_crashes"));
+                rs.getInt("max_failures"), rs.getInt("max_crashes"),
+                rs.getObject("schedule_id", Long.class), rs.getObject("replay_of", Long.class),
+                rs.getObject("replay_root", Long.class));
     }
 
     private JsonNode parse(String value) {

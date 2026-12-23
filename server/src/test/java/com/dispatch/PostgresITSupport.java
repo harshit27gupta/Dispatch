@@ -46,7 +46,7 @@ abstract class PostgresITSupport {
 
     @BeforeEach
     void resetDatabase() {
-        sql.execute("TRUNCATE events, attempts, jobs RESTART IDENTITY");
+        sql.execute("TRUNCATE events, attempts, jobs, schedules RESTART IDENTITY");
     }
 
     @AfterEach

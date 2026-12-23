@@ -16,9 +16,11 @@ import java.util.Map;
 @RequestMapping("/jobs")
 public class JobController {
     private final JobService service;
+    private final JobStore store;
 
-    public JobController(JobService service) {
+    public JobController(JobService service, JobStore store) {
         this.service = service;
+        this.store = store;
     }
 
     @PostMapping
@@ -46,6 +48,20 @@ public class JobController {
                         @RequestParam(defaultValue = "0") @Min(0) int page,
                         @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         return service.list(state, page, size);
+    }
+
+    @PostMapping("/{id}/replay")
+    public ResponseEntity<Job> replay(@PathVariable long id) {
+        return store.replay(id).map(job -> ResponseEntity.created(URI.create("/jobs/" + job.id())).body(job))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @ExceptionHandler(ReplayConflictException.class)
+    public ResponseEntity<Map<String, Object>> replayConflict(ReplayConflictException exception) {
+        var response = new java.util.HashMap<String, Object>();
+        response.put("error", exception.getMessage());
+        if (exception.activeJobId() != null) response.put("activeJobId", exception.activeJobId());
+        return ResponseEntity.status(409).body(response);
     }
 
     @ExceptionHandler(IdempotencyConflictException.class)

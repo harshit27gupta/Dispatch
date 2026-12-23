@@ -81,7 +81,14 @@ Jobs may run more than once. Lease fencing rejects stale results, but cannot
 undo external side effects. Stop existing worker processes before upgrading
 from V1 to V2.
 
-## Not implemented yet
+## Recurring schedules and dead-letter replay
 
-- Recurring schedules and replay.
+`POST /schedules` creates a finite interval schedule (1–100 planned runs);
+`GET /schedules` lists them. Unique schedule ID and planned timestamp constrain
+occurrence generation even when schedulers run concurrently. Missed runs are
+caught up in bounded batches. `POST /jobs/{id}/replay` creates a fresh job for
+a dead job while preserving original attempts. A partial unique index limits
+each original lineage to one active replay.
+
+## Not implemented yet
 - Connecting the UI to the API.
