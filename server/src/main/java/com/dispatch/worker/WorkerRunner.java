@@ -1,7 +1,6 @@
 package com.dispatch.worker;
 
 import com.dispatch.jobs.Job;
-import com.dispatch.jobs.JobResult;
 import com.dispatch.jobs.JobStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,40 +9,50 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-import java.util.Optional;
 import java.util.UUID;
 
 @Component
 @Profile("worker & !test")
 public class WorkerRunner implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(WorkerRunner.class);
-    private final JobStore store;
-    private final String workerId = UUID.randomUUID().toString();
+    private final WorkerRegistry workers;
+    private final JobStore jobs;
 
-    public WorkerRunner(JobStore store) {
-        this.store = store;
+    public WorkerRunner(WorkerRegistry workers, JobStore jobs) {
+        this.workers = workers;
+        this.jobs = jobs;
     }
 
     @Override
     public void run(ApplicationArguments args) {
-        log.info("Worker {} started", workerId);
+        String id = UUID.randomUUID().toString();
+        workers.register(id);
+        Job current = null;
+        log.info("Worker {} started", id);
         while (!Thread.currentThread().isInterrupted()) {
             try {
-                store.maintain();
-                Optional<Job> claimed = store.claim(workerId);
-                if (claimed.isEmpty()) {
-                    pause();
-                    continue;
+                jobs.maintain();
+                String status = workers.status(id);
+                if (status.equals("killed")) {
+                    // Abandon this incarnation permanently. Its supervisor can only
+                    // register a new ID on an explicit restart after expiry.
+                    current = null;
+                    String nextId = UUID.randomUUID().toString();
+                    if (workers.restartIfRequested(id, nextId)) {
+                        id = nextId;
+                        log.info("Worker {} restarted as new incarnation", id);
+                    }
+                } else if (status.equals("online")) {
+                    if (current == null) {
+                        current = workers.claim(id).orElse(null);
+                    } else if (!workers.advance(id, current)) {
+                        current = null;
+                    }
                 }
-                Job job = claimed.get();
-                // Milestone 1 has only a demonstration handler; no external side effects.
-                log.info("Processing demo job {}", job.id());
-                log.info("Job {} completion: {}", job.id(),
-                        store.finish(job.id(), job.leaseNumber(), JobResult.success()));
             } catch (RuntimeException exception) {
-                log.error("Worker {} failed", workerId, exception);
-                pause();
+                log.error("Worker {} operation failed", id, exception);
             }
+            pause();
         }
     }
 
